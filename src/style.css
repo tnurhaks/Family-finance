@@ -835,3 +835,5 @@ h1, h2, h3, h4 { color:#262626; }
 .bc-status { font-size:11.5px; font-weight:750; text-align:right; overflow-wrap:anywhere; }
 .bc-status.ok { color:#3f7f78; } .bc-status.off { color:#a8462a; }
 .fx-meta { font-size:11px; color:#6b7d9a; margin-top:2px; }
+.cycle-row { display:flex; align-items:center; justify-content:space-between; gap:10px; font-size:13px; font-weight:650; color:#262626; }
+.cycle-row select { padding:7px 10px; border:1px solid #d9cfa8; border-radius:10px; background:#fffcf2; font:inherit; }
