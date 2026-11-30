@@ -837,3 +837,7 @@ h1, h2, h3, h4 { color:#262626; }
 .fx-meta { font-size:11px; color:#6b7d9a; margin-top:2px; }
 .cycle-row { display:flex; align-items:center; justify-content:space-between; gap:10px; font-size:13px; font-weight:650; color:#262626; }
 .cycle-row select { padding:7px 10px; border:1px solid #d9cfa8; border-radius:10px; background:#fffcf2; font:inherit; }
+/* v15 Profit hijau, rugi merah di portofolio */
+.delta.gain, .invest-hero .delta.gain, .surface.invest-hero .delta.gain { background:#dcefe2 !important; color:#1f7a45 !important; }
+.delta.loss, .invest-hero .delta.loss, .surface.invest-hero .delta.loss { background:#f7dcd8 !important; color:#b3261e !important; }
+.chg.gain { color:#1f7a45 !important; } .chg.loss { color:#b3261e !important; }
