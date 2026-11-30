@@ -27,6 +27,14 @@ const number = n => currency.format(Number(n) || 0);
 const compact = n => new Intl.NumberFormat('en-US',{notation:'compact',maximumFractionDigits:1}).format(Number(n)||0);
 const dateToday = () => { const d=new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; };
 const monthNow = () => dateToday().slice(0,7);
+// Periode budget: kalau mulai tgl 26, periode "2026-12" = 26 Nov – 25 Des (gaji akhir bulan dipakai bulan depannya).
+let CYCLE = 1;
+const periodOf = d => { const m = d.slice(0,7); return CYCLE > 1 && Number(d.slice(8,10)) >= CYCLE ? shiftMonth(m, 1) : m; };
+const inPeriod = (d, m) => periodOf(d) === m;
+const pad2 = n => String(n).padStart(2,'0');
+const periodRange = m => CYCLE > 1 ? { from: `${shiftMonth(m,-1)}-${pad2(CYCLE)}`, to: `${m}-${pad2(CYCLE-1)}` } : { from: `${m}-01`, to: `${m}-31` };
+const periodNow = () => periodOf(dateToday());
+const periodHint = m => { if (CYCLE <= 1) return ''; const r = periodRange(m); const f = s => new Date(`${s}T12:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }); return `${f(r.from)} – ${f(r.to)}`; };
 const monthLabel = s => new Date(`${s}-01T12:00:00`).toLocaleDateString('en-GB',{month:'long',year:'numeric'});
 const dateLabel = s => new Date(`${s}T12:00:00`).toLocaleDateString('en-GB',{day:'numeric',month:'short',year:'numeric'});
 const shortMonth = s => new Date(`${s}-01T12:00:00`).toLocaleDateString('en-GB',{month:'short'});
@@ -287,13 +295,16 @@ function monthBudget(budgets,year,groups){
 const localToday=()=>{const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`};
 // Budget harian: budget Kebutuhan+Keinginan dibagi per hari, plus jatah aman untuk sisa bulan.
 function DailyBudget({ownedTx,budgets,month,hidden}){
-  const [y,m]=month.split('-').map(Number);const days=new Date(y,m,0).getDate();
+  const y=Number(month.slice(0,4));
+  const {from,to}=periodRange(month);
+  const dates=[];for(let d=new Date(`${from}T12:00:00`);;d.setDate(d.getDate()+1)){const s=`${d.getFullYear()}-${pad2(d.getMonth()+1)}-${pad2(d.getDate())}`;if(s>to||dates.length>31)break;dates.push(s)}
+  const days=dates.length;
   const plan=monthBudget(budgets,y,['Kebutuhan','Keinginan']);
-  const today=localToday(),curMonth=today.slice(0,7);
+  const today=localToday(),curMonth=periodOf(today);
   const isCurrent=month===curMonth,isPast=month<curMonth;
-  const dayNo=isCurrent?Number(today.slice(8)):isPast?days:0;
-  const spendTx=ownedTx.filter(t=>t.occurred_on.startsWith(month)&&isSpending(t));
-  const perDay=Array.from({length:days},(_,i)=>sum(spendTx.filter(t=>Number(t.occurred_on.slice(8))===i+1),t=>t.amount));
+  const dayNo=isCurrent?dates.indexOf(today)+1:isPast?days:0;
+  const spendTx=ownedTx.filter(t=>inPeriod(t.occurred_on,month)&&isSpending(t));
+  const perDay=dates.map(d=>sum(spendTx.filter(t=>t.occurred_on===d),t=>t.amount));
   const spent=sum(perDay),dailyPlan=plan/days;
   const spentToday=isCurrent?perDay[dayNo-1]:0;
   const spentBefore=isCurrent?spent-spentToday:spent;
@@ -306,7 +317,7 @@ function DailyBudget({ownedTx,budgets,month,hidden}){
   if(!plan) return <section className="surface daily-budget"><div className="panel-heading"><div><span className="eyebrow">DAILY BUDGET</span><h3>No Kebutuhan / Keinginan budget for {y}</h3></div></div></section>;
   const maxBar=Math.max(dailyPlan*2,...perDay)||1;
   return <section className="surface daily-budget" aria-label="Daily budget">
-    <div className="panel-heading"><div><span className="eyebrow">DAILY BUDGET · {monthLabel(month).toUpperCase()}</span><h3>{isCurrent?'Today you can spend':isPast?'How the month went':'Planned per day'}</h3></div></div>
+    <div className="panel-heading"><div><span className="eyebrow">DAILY BUDGET · {monthLabel(month).toUpperCase()}{CYCLE>1?` · ${periodHint(month).toUpperCase()}`:''}</span><h3>{isCurrent?'Today you can spend':isPast?'How the month went':'Planned per day'}</h3></div></div>
     {isCurrent?<div className="db-today">
       <div className="db-big"><strong>{money(allowance)}</strong><span>{spentToday>0?`${money(spentToday)} used today · ${Math.round(usePct*100)}%`:'Nothing spent yet today'}</span></div>
       <div className={`db-bar ${usePct>1?'over':usePct>.8?'warn':''}`}><i style={{width:`${Math.min(100,usePct*100)}%`}}/></div>
@@ -319,22 +330,22 @@ function DailyBudget({ownedTx,budgets,month,hidden}){
     </div>
     {!hidden&&<div className="db-days" aria-label="Spending per day">
       <span className="db-plan-line" style={{bottom:`${dailyPlan/maxBar*100}%`}}><em>plan</em></span>
-      {perDay.map((v,i)=><span key={i} className={`db-day ${i+1===dayNo&&isCurrent?'today':''} ${v>dailyPlan?'over':''} ${dayNo&&i+1>dayNo?'future':''}`} title={`${i+1} ${shortMonth(month)}: ${number(v)}`}><i style={{height:`${Math.min(100,v/maxBar*100)}%`}}/></span>)}
+      {perDay.map((v,i)=><span key={i} className={`db-day ${i+1===dayNo&&isCurrent?'today':''} ${v>dailyPlan?'over':''} ${dayNo&&i+1>dayNo?'future':''}`} title={`${dateLabel(dates[i])}: ${number(v)}`}><i style={{height:`${Math.min(100,v/maxBar*100)}%`}}/></span>)}
     </div>}
   </section>;
 }
 function FinancialReport({accounts,transactions,ownedTx,budgets=[],month,hidden}){
   const year=Number(month.slice(0,4));
-  const cur=ownedTx.filter(t=>t.occurred_on.startsWith(month));
+  const cur=ownedTx.filter(t=>inPeriod(t.occurred_on,month));
   const income=sum(cur.filter(isRealIncome),t=>t.amount),spend=sum(cur.filter(isSpending),t=>t.amount),saved=sum(cur.filter(isSaving),t=>t.amount);
   const planned=monthBudget(budgets,year,['Kebutuhan','Keinginan']);
   const cashAccts=accounts.filter(a=>a.kind!=='credit');
   const months=Array.from({length:6},(_,i)=>shiftMonth(month,i-5));
   const balanceAt=end=>sum(cashAccts,a=>(Number(a.opening_balance)+transactions.filter(t=>t.occurred_on<=end).reduce((n,t)=>n+txDelta(t,a.id),0))*fxRate(a.currency));
-  const inflow=sum(transactions.filter(t=>t.occurred_on.startsWith(month)),t=>Math.max(0,cashAccts.reduce((n,a)=>n+txDelta(t,a.id),0)));
-  const outflow=sum(transactions.filter(t=>t.occurred_on.startsWith(month)),t=>Math.max(0,-cashAccts.reduce((n,a)=>n+txDelta(t,a.id),0)));
-  const endBars=months.map(m=>({label:shortMonth(m),value:balanceAt(`${m}-31`)}));
-  const stack=months.map(m=>{const sl=ownedTx.filter(t=>t.occurred_on.startsWith(m)&&t.kind==='expense');return {label:shortMonth(m),Kebutuhan:sum(sl.filter(t=>t.category==='Kebutuhan'),t=>t.amount),Keinginan:sum(sl.filter(t=>t.category==='Keinginan'),t=>t.amount),Tabungan:sum(sl.filter(t=>t.category==='Tabungan'),t=>t.amount),income:sum(ownedTx.filter(t=>t.occurred_on.startsWith(m)).filter(isRealIncome),t=>t.amount)}});
+  const inflow=sum(transactions.filter(t=>inPeriod(t.occurred_on,month)),t=>Math.max(0,cashAccts.reduce((n,a)=>n+txDelta(t,a.id),0)));
+  const outflow=sum(transactions.filter(t=>inPeriod(t.occurred_on,month)),t=>Math.max(0,-cashAccts.reduce((n,a)=>n+txDelta(t,a.id),0)));
+  const endBars=months.map(m=>({label:shortMonth(m),value:balanceAt(periodRange(m).to)}));
+  const stack=months.map(m=>{const sl=ownedTx.filter(t=>inPeriod(t.occurred_on,m)&&t.kind==='expense');return {label:shortMonth(m),Kebutuhan:sum(sl.filter(t=>t.category==='Kebutuhan'),t=>t.amount),Keinginan:sum(sl.filter(t=>t.category==='Keinginan'),t=>t.amount),Tabungan:sum(sl.filter(t=>t.category==='Tabungan'),t=>t.amount),income:sum(ownedTx.filter(t=>inPeriod(t.occurred_on,m)).filter(isRealIncome),t=>t.amount)}});
   const bySub={};cur.filter(isSpending).forEach(t=>{const k=t.subcategory||t.category;bySub[k]=(bySub[k]||0)+Number(t.amount)});
   const subs=Object.entries(bySub).map(([name,value])=>({name,value})).sort((a,b)=>b.value-a.value);
   const donut=subs.length>6?[...subs.slice(0,5),{name:'Rest',value:sum(subs.slice(5),x=>x.value)}]:subs;
@@ -350,7 +361,7 @@ function FinancialReport({accounts,transactions,ownedTx,budgets=[],month,hidden}
     </div>
     <Band title="Cash position" tone="blue"/>
     <div className="rp-grid">
-      <PillBox title="Cash Balance"><CashBox hidden={hidden} rows={[{label:'Rp',accent:true,value:number(balanceAt(`${month}-31`)).replace(/^Rp\s?/,'')},{label:'IN',value:number(inflow).replace(/^Rp\s?/,'')},{label:'OUT',value:number(outflow).replace(/^Rp\s?/,'')}]}/></PillBox>
+      <PillBox title="Cash Balance"><CashBox hidden={hidden} rows={[{label:'Rp',accent:true,value:number(balanceAt(periodRange(month).to)).replace(/^Rp\s?/,'')},{label:'IN',value:number(inflow).replace(/^Rp\s?/,'')},{label:'OUT',value:number(outflow).replace(/^Rp\s?/,'')}]}/></PillBox>
       <PillBox title="Cash at end of Month"><VBars data={endBars} hidden={hidden}/></PillBox>
     </div>
     <Band title="Spending analysis" tone="blue"/>
@@ -366,7 +377,7 @@ function Dashboard({budgets=[],user,accounts,allAccounts,transactions,scope,mont
   const ids=useMemo(()=>new Set(accounts.map(x=>x.id)),[accounts]);
   // Transaksi milik rekening yang sedang ditampilkan (sumber) — dipakai untuk pemasukan/pengeluaran.
   const ownedTx=useMemo(()=>transactions.filter(t=>ids.has(t.account_id)),[transactions,ids]);
-  const current=ownedTx.filter(t=>t.occurred_on.startsWith(month));
+  const current=ownedTx.filter(t=>inPeriod(t.occurred_on,month));
   const income=sum(current.filter(isRealIncome),t=>t.amount);
   const expense=sum(current.filter(isSpending),t=>t.amount);
   const saving=sum(current.filter(isSaving),t=>t.amount);
@@ -393,7 +404,7 @@ function TransactionsPage({items,accounts,userId,hidden,onEdit,onDelete,onNew,in
   useEffect(()=>{if(preset){setGroup(preset.group||'all');setSub(preset.sub||'all');setKind('all');setSearch('');if(preset.month)setFMonth(preset.month)}},[preset]);
   const byId=useMemo(()=>Object.fromEntries(accounts.map(a=>[a.id,a])),[accounts]);
   const monthOptions=useMemo(()=>[...new Set([month,...items.map(t=>t.occurred_on.slice(0,7))])].sort().reverse(),[items,month]);
-  const inMonthGroup=useMemo(()=>items.filter(t=>(fMonth==='all'||t.occurred_on.startsWith(fMonth))&&(group==='all'||t.category===group)),[items,fMonth,group]);
+  const inMonthGroup=useMemo(()=>items.filter(t=>(fMonth==='all'||inPeriod(t.occurred_on,fMonth))&&(group==='all'||t.category===group)),[items,fMonth,group]);
   const subOptions=useMemo(()=>[...new Set(inMonthGroup.map(t=>t.subcategory).filter(Boolean))].sort(),[inMonthGroup]);
   const shown=useMemo(()=>inMonthGroup.filter(t=>(sub==='all'||t.subcategory===sub)&&(kind==='all'||t.kind===kind)&&(`${t.category} ${t.subcategory||''} ${t.note||''} ${byId[t.account_id]?.name||''}`).toLocaleLowerCase('id-ID').includes(search.toLocaleLowerCase('id-ID'))),[inMonthGroup,sub,kind,search,byId]);
   const total=sum(shown.filter(t=>t.kind!=='transfer'),t=>(t.kind==='income'?1:-1)*Number(t.amount));
@@ -448,7 +459,7 @@ function BudgetPage({budgets,fetchTotals,dataVersion,month,hidden,shareInfo,onEd
   if(!view)return <section className="surface"><div className="masked-graph"><RefreshCw size={22} className="spinning"/><span>Calculating budget actuals...</span></div></section>;
   const remaining=view.budget-view.actual;
   return <div className="page-stack">
-    <div className="page-intro"><div><span className="eyebrow">BUDGET {year}</span><h2>Plan vs actual</h2><p>{monthLabel(month)} · Budggt categories.</p></div><button className="btn btn-primary desktop-new" onClick={onNewBudget}><Plus size={17}/> Budget line</button></div>
+    <div className="page-intro"><div><span className="eyebrow">BUDGET {year}</span><h2>Plan vs actual</h2><p>{monthLabel(month)}{CYCLE>1?` (${periodHint(month)})`:''} · Budggt categories.</p></div><button className="btn btn-primary desktop-new" onClick={onNewBudget}><Plus size={17}/> Budget line</button></div>
     {error&&<div className="feedback error" role="alert">{error}</div>}
     {!view.hasBudget?<section className="surface"><EmptyState icon={Target} title={`No budget for ${year} yet`} description="Run seed_budget_2027.sql in Supabase, or add budget lines one by one." action="Add budget line" onAction={onNewBudget}/></section>:<>
     <div className="summary-grid four"><div className="summary-card"><div className="summary-icon net-icon"><Target size={20}/></div><div><span>Total budget</span><strong>{formatValue(view.budget,hidden)}</strong><small>Includes savings</small></div></div><div className="summary-card"><div className="summary-icon expense-icon"><ArrowUpRight size={20}/></div><div><span>Used</span><strong>{formatValue(view.actual,hidden)}</strong><small>{view.budget?`${Math.round(view.actual/view.budget*100)}% of budget`:'—'}</small></div></div><div className="summary-card"><div className="summary-icon saving-icon"><PiggyBank size={20}/></div><div><span>Remaining</span><strong className={remaining<0?'is-over':''}>{formatValue(remaining,hidden)}</strong><small>{remaining<0?'Over budget':'On track'}</small></div></div><div className="summary-card"><div className="summary-icon income-icon"><ArrowDownLeft size={20}/></div><div><span>Income recorded</span><strong>{formatValue(view.income,hidden)}</strong><small>This month</small></div></div></div>
@@ -651,20 +662,34 @@ function GmailCard({isDemo,gmail}){
     <div className="button-row"><button className="btn btn-primary" disabled={isDemo||busy} onClick={create}><KeyRound size={16}/> {status?.active?'Create new token':'Create token'}</button>{status?.active&&<button className="btn btn-outline" disabled={isDemo||busy} onClick={revoke}>Revoke</button>}</div>
   </section>;
 }
-function FamilyPage({household,user,members,me,isDemo,onCopy,onSignOut,onExitDemo,onToggleShare,gmail}){
+function BudgetCycleCard({household,isDemo,onSetCycle}){
+  const [day,setDay]=useState(Number(household?.budget_start_day)||1),[busy,setBusy]=useState(false),[msg,setMsg]=useState('');
+  const cur=Number(household?.budget_start_day)||1;
+  async function save(){setBusy(true);setMsg('');try{await onSetCycle(day);setMsg(day>1?`Saved. Each budget month now runs from the ${day}th to the ${day-1}th.`:'Saved. Budget months follow the calendar.')}catch(e){setMsg(e.message||'Couldn\'t save.')}finally{setBusy(false)}}
+  return <section className="surface family-box"><div className="family-card-icon"><CalendarDays size={23}/></div><h3>Budget month</h3>
+    <p className="muted">Start each budget month on payday, so spending after salary arrives counts toward the next month's budget.</p>
+    <label className="cycle-row">Budget month starts on day<select value={day} disabled={isDemo||!onSetCycle} onChange={e=>setDay(Number(e.target.value))}>{Array.from({length:28},(_,i)=>i+1).map(d=><option key={d} value={d}>{d===1?'1 (calendar month)':d}</option>)}</select></label>
+    <p className="tiny-note">{day>1?`Example: “${monthLabel(periodNow())}” = ${(()=>{const o=CYCLE;CYCLE=day;const h=periodHint(periodOf(dateToday()));CYCLE=o;return h})()}.`:'Example: “December” = 1–31 December.'}</p>
+    {day!==cur&&<button className="btn btn-primary" disabled={busy||isDemo||!onSetCycle} onClick={save}>{busy?'Saving…':'Save'}</button>}
+    {msg&&<p className="tiny-note" role="status">{msg}</p>}
+  </section>;
+}
+function FamilyPage({household,user,members,me,isDemo,onCopy,onSignOut,onExitDemo,onToggleShare,gmail,onSetCycle}){
   return <div className="page-stack"><div className="page-intro"><div><span className="eyebrow">FAMILY SPACE</span><h2>Transparent finances, privacy intact.</h2><p>Share the plan without having to share everything.</p></div></div><div className="family-cards">
     <section className="surface family-box"><div className="family-card-icon"><Users size={23}/></div><h3>{household.name}</h3><div className="member-list">{members.map(m=><div className="member" key={m.id}><Avatar name={m.display_name}/><span><strong>{m.display_name}{m.id===user.id?' (you)':''}</strong><small>{m.share_totals?'Sharing totals with the budget':'Private totals not shared'}</small></span></div>)}</div>{members.length<2&&<><div className="invite-label">PARTNER INVITE CODE</div><div className="invite-code"><code>{isDemo?'DEMO — no invite':household.invite_code}</code><IconButton label="Copy invite code" disabled={isDemo} onClick={onCopy}><Copy size={18}/></IconButton></div><p className="tiny-note">Only share this code with your partner.</p></>}</section>
     <section className="surface family-box"><div className="family-card-icon"><Target size={23}/></div><h3>Family budget</h3><p className="muted">For the budget to count both of your spending, each of you shares <strong>totals per category</strong> from your private accounts. Individual transactions stay private.</p><label className="toggle-row"><input type="checkbox" checked={Boolean(me?.share_totals)} disabled={isDemo} onChange={e=>onToggleShare(e.target.checked)}/><span><strong>Share my private totals with the budget</strong><small>Your partner only sees totals, e.g. "Makan Rp1.2M".</small></span></label></section>
     <GmailCard isDemo={isDemo} gmail={gmail}/>
+    <BudgetCycleCard household={household} isDemo={isDemo} onSetCycle={onSetCycle}/>
     <PinCard uid={user.id} isDemo={isDemo}/>
     <section className="surface family-box account-settings"><div className="family-card-icon family-settings"><Settings2 size={23}/></div><h3>Your account</h3><p className="muted">{isDemo?'demo@familyfinance.app':user.email}</p>{isDemo?<button className="btn btn-outline full" onClick={onExitDemo}><ArrowRight size={17}/> Back to sign in</button>:<button className="btn btn-outline full" onClick={onSignOut}><LogOut size={17}/> Sign out</button>}</section>
   </div></div>;
 }
 
-function FinanceShell({user,household,accounts,transactions,budgets,inbox,members,me,fetchTotals,dataVersion,gmail,assets=[],onSaveAssets,onDeleteAsset,onMarkReviewed,goals=[],onSaveGoal,onDeleteGoal,onSetGoalSaved,holdings=[],prices=[],portfolioHistory=[],onSaveHolding,onDeleteHolding,onRefreshPrices,searchFund,onSaveAccount,onSaveTransaction,onDeleteAccount,onDeleteTransaction,onSaveBudget,onDeleteBudget,onRejectInbox,onToggleShare,onRefresh,onSignOut,isDemo=false,sync='online',busy=false}) {
+function FinanceShell({user,household,accounts,transactions,budgets,inbox,members,me,fetchTotals,dataVersion,gmail,assets=[],onSaveAssets,onDeleteAsset,onMarkReviewed,goals=[],onSaveGoal,onDeleteGoal,onSetGoalSaved,holdings=[],prices=[],portfolioHistory=[],onSaveHolding,onDeleteHolding,onRefreshPrices,searchFund,onSaveAccount,onSaveTransaction,onDeleteAccount,onDeleteTransaction,onSaveBudget,onDeleteBudget,onRejectInbox,onToggleShare,onRefresh,onSignOut,onSetCycle,isDemo=false,sync='online',busy=false}) {
   setFxFromPrices(prices);
+  CYCLE=Number(household?.budget_start_day)||1;
   const pockets=useMemo(()=>pocketValues(holdings,prices),[holdings,prices]);
-  const [page,setPage]=useState('dashboard'),[txTab,setTxTab]=useState('history'),[txPreset,setTxPreset]=useState(null),[weeklyOpen,setWeeklyOpen]=useState(false),[scope,setScope]=useState('all'),[month,setMonth]=useState(monthNow()),[hidden,setHidden]=useState(false),[modal,setModal]=useState(null),[toast,setToast]=useState(null),[isOnline,setIsOnline]=useState(typeof navigator!=='undefined'?navigator.onLine:true);
+  const [page,setPage]=useState('dashboard'),[txTab,setTxTab]=useState('history'),[txPreset,setTxPreset]=useState(null),[weeklyOpen,setWeeklyOpen]=useState(false),[scope,setScope]=useState('all'),[month,setMonth]=useState(()=>{CYCLE=Number(household?.budget_start_day)||1;return periodNow()}),[hidden,setHidden]=useState(false),[modal,setModal]=useState(null),[toast,setToast]=useState(null),[isOnline,setIsOnline]=useState(typeof navigator!=='undefined'?navigator.onLine:true);
   useEffect(()=>{const yes=()=>setIsOnline(true),no=()=>setIsOnline(false);window.addEventListener('online',yes);window.addEventListener('offline',no);return()=>{window.removeEventListener('online',yes);window.removeEventListener('offline',no)}},[]);
   const filteredAccounts=useMemo(()=>accounts.filter(a=>scope==='all'||a.visibility===scope),[accounts,scope]);
   const ids=useMemo(()=>new Set(filteredAccounts.map(a=>a.id)),[filteredAccounts]);
@@ -707,7 +732,7 @@ function FinanceShell({user,household,accounts,transactions,budgets,inbox,member
         {page==='budget'&&<BudgetPage budgets={budgets} fetchTotals={fetchTotals} dataVersion={dataVersion} month={month} hidden={hidden} shareInfo={shareInfo} onEditBudget={b=>setModal({type:'budget',item:b})} onNewBudget={()=>setModal({type:'budget'})}/>}
         {page==='accounts'&&<AccountsPage pockets={pockets} accounts={filteredAccounts} transactions={transactions} userId={user.id} hidden={hidden} onEdit={a=>setModal({type:'account',item:a})} onDelete={deleteAccount} onNew={newItem} assets={assets} onUpdateAssets={()=>setModal({type:'assets'})} onEditAsset={a=>setModal({type:'assets',item:a})} goals={goals} budgets={budgets} onNewGoal={()=>setModal({type:'goal'})} onEditGoal={g=>setModal({type:'goal',item:g})} onDepositGoal={g=>setModal({type:'deposit',item:g})} onOpenInvest={()=>setPage('invest')}/>}
         {page==='invest'&&<InvestPage holdings={holdings} prices={prices} history={portfolioHistory} hidden={hidden} isDemo={isDemo} onNew={()=>setModal({type:'holding'})} onEdit={h=>setModal({type:'holding',item:h})} onRefresh={onRefreshPrices}/>}
-        {page==='family'&&<FamilyPage household={household} user={user} members={members} me={me} isDemo={isDemo} onCopy={copyCode} onSignOut={onSignOut} onExitDemo={()=>window.location.assign(window.location.pathname)} onToggleShare={toggleShare} gmail={gmail}/>}
+        {page==='family'&&<FamilyPage household={household} user={user} members={members} me={me} isDemo={isDemo} onCopy={copyCode} onSignOut={onSignOut} onExitDemo={()=>window.location.assign(window.location.pathname)} onToggleShare={toggleShare} gmail={gmail} onSetCycle={onSetCycle?async d=>{await onSetCycle(d);CYCLE=d;setMonth(periodNow())}:null}/>}
         <footer className="app-footer">Family Finance · Tidier records, surer plans. <span>♡</span></footer>
       </main>
     </div>
@@ -748,7 +773,7 @@ function LiveApp(){
   }catch(e){setError(e.message||'Couldn\'t load data — check your connection.')}finally{setBusy(false)}},[household?.id]);
   useEffect(()=>{loadData()},[loadData]);
   useEffect(()=>{if(!household?.id)return;setSync('connecting');const f='household_id=eq.'+household.id;const channel=supabase.channel('family-finance-'+household.id).on('postgres_changes',{event:'*',schema:'public',table:'accounts',filter:f},loadData).on('postgres_changes',{event:'*',schema:'public',table:'transactions',filter:f},loadData).on('postgres_changes',{event:'*',schema:'public',table:'budgets',filter:f},loadData).on('postgres_changes',{event:'*',schema:'public',table:'inbox_items',filter:f},loadData).on('postgres_changes',{event:'*',schema:'public',table:'asset_snapshots',filter:f},loadData).on('postgres_changes',{event:'*',schema:'public',table:'savings_goals',filter:f},loadData).on('postgres_changes',{event:'*',schema:'public',table:'investment_holdings',filter:f},loadData).on('postgres_changes',{event:'*',schema:'public',table:'market_prices'},loadData).subscribe(s=>{if(s==='SUBSCRIBED')setSync('online');else if(s==='CLOSED'||s==='TIMED_OUT'||s==='CHANNEL_ERROR')setSync('offline');else setSync('connecting')});const onFocus=()=>loadData();window.addEventListener('focus',onFocus);window.addEventListener('online',onFocus);return()=>{supabase.removeChannel(channel);window.removeEventListener('focus',onFocus);window.removeEventListener('online',onFocus)}},[household?.id,loadData]);
-  const fetchTotals=useCallback(async year=>{const {data,error}=await supabase.rpc('household_totals',{p_from:`${year}-01-01`,p_to:`${year}-12-31`});if(error)throw error;return data||[]},[]);
+  const fetchTotals=useCallback(async year=>{const {data,error}=await supabase.rpc('household_totals',{p_from:periodRange(`${year}-01`).from,p_to:periodRange(`${year}-12`).to});if(error)throw error;return data||[]},[]);
   const onSaveAccount=async(payload,existing)=>{const q=existing?supabase.from('accounts').update(payload).eq('id',existing.id):supabase.from('accounts').insert({...payload,household_id:household.id,owner_id:user.id});const {error}=await q;if(error)throw error;await loadData()};
   const onSaveTransaction=async(payload,existing,inboxItem)=>{
     if(existing){const {error}=await supabase.from('transactions').update(payload).eq('id',existing.id);if(error)throw error}
@@ -782,7 +807,7 @@ function LiveApp(){
   if(!household)return <><Setup onDone={()=>setReload(x=>x+1)}/>{error&&<div className="fixed-error">{error}</div>}</>;
   const me=members.find(m=>m.id===user.id)||{id:user.id,display_name:user.user_metadata?.display_name||'Me',share_totals:false};
   if(pinLock.locked)return <PinLockScreen uid={user.id} name={me.display_name} onUnlock={pinLock.unlock} onForgot={()=>supabase.auth.signOut()}/>;
-  return <><FinanceShell user={user} household={household} accounts={accounts} transactions={transactions} budgets={budgets} inbox={inbox} members={members.length?members:[me]} me={me} fetchTotals={fetchTotals} dataVersion={dataVersion} gmail={gmail} assets={assets} onSaveAssets={onSaveAssets} onDeleteAsset={onDeleteAsset} onMarkReviewed={onMarkReviewed} goals={goals} onSaveGoal={onSaveGoal} onDeleteGoal={onDeleteGoal} onSetGoalSaved={onSetGoalSaved} holdings={holdings} prices={prices} portfolioHistory={portfolioHistory} onSaveHolding={onSaveHolding} onDeleteHolding={onDeleteHolding} onRefreshPrices={onRefreshPrices} searchFund={searchFund} onSaveAccount={onSaveAccount} onSaveTransaction={onSaveTransaction} onDeleteAccount={onDeleteAccount} onDeleteTransaction={onDeleteTransaction} onSaveBudget={onSaveBudget} onDeleteBudget={onDeleteBudget} onRejectInbox={onRejectInbox} onToggleShare={onToggleShare} onRefresh={loadData} onSignOut={()=>supabase.auth.signOut()} sync={sync} busy={busy}/>{error&&<div className="fixed-error" role="alert">{error} <button onClick={loadData}>Retry</button></div>}</>;
+  return <><FinanceShell onSetCycle={async d=>{const {error}=await supabase.rpc('set_budget_start_day',{p_day:d});if(error)throw error;setHousehold(h=>({...h,budget_start_day:d}))}} user={user} household={household} accounts={accounts} transactions={transactions} budgets={budgets} inbox={inbox} members={members.length?members:[me]} me={me} fetchTotals={fetchTotals} dataVersion={dataVersion} gmail={gmail} assets={assets} onSaveAssets={onSaveAssets} onDeleteAsset={onDeleteAsset} onMarkReviewed={onMarkReviewed} goals={goals} onSaveGoal={onSaveGoal} onDeleteGoal={onDeleteGoal} onSetGoalSaved={onSetGoalSaved} holdings={holdings} prices={prices} portfolioHistory={portfolioHistory} onSaveHolding={onSaveHolding} onDeleteHolding={onDeleteHolding} onRefreshPrices={onRefreshPrices} searchFund={searchFund} onSaveAccount={onSaveAccount} onSaveTransaction={onSaveTransaction} onDeleteAccount={onDeleteAccount} onDeleteTransaction={onDeleteTransaction} onSaveBudget={onSaveBudget} onDeleteBudget={onDeleteBudget} onRejectInbox={onRejectInbox} onToggleShare={onToggleShare} onRefresh={loadData} onSignOut={()=>supabase.auth.signOut()} sync={sync} busy={busy}/>{error&&<div className="fixed-error" role="alert">{error} <button onClick={loadData}>Retry</button></div>}</>;
 }
 function ConfigMissing(){return <div className="onboard-page"><div className="onboard-card"><Brand/><WelcomeBadge name="Ready to go"/><h1>Family Finance is ready.</h1><p className="muted">Explore the design with sample data, or add your Supabase settings to use real accounts.</p><div className="config-steps"><p>To connect the cloud, fill in <code>.env</code>:</p><code>VITE_SUPABASE_URL=...<br/>VITE_SUPABASE_PUBLISHABLE_KEY=...</code></div><button className="btn btn-primary full" onClick={()=>window.location.assign('?demo=1')}>Explore the demo <ArrowRight size={18}/></button><p className="tiny-note">The demo doesn't use a database or save real transactions.</p></div></div>}
 
@@ -809,7 +834,7 @@ function makeDemo(){
     {id:'g3',emoji:'🏡',name:'House down payment',target_amount:150000000,saved_amount:0,monthly_contribution:1500000,annual_return:6,target_date:null,sources:[{platform:'GORO',share:100},{platform:'Gotrade',share:100}]}];
   return {household,user,members,accounts,budgets,inbox,assets,goals,tx:tx.sort((a,b)=>b.occurred_on.localeCompare(a.occurred_on))};
 }
-function demoTotals(transactions,year){const map={};transactions.filter(t=>t.occurred_on.startsWith(`${year}-`)).forEach(t=>{const k=[t.occurred_on.slice(0,7),t.kind,t.category,t.subcategory||''].join('|');map[k]=(map[k]||0)+Number(t.amount)});return Object.entries(map).map(([k,total])=>{const [month,kind,category,subcategory]=k.split('|');return {month,kind,category,subcategory,total}})}
+function demoTotals(transactions,year){const map={};transactions.filter(t=>periodOf(t.occurred_on).startsWith(`${year}-`)).forEach(t=>{const k=[periodOf(t.occurred_on),t.kind,t.category,t.subcategory||''].join('|');map[k]=(map[k]||0)+Number(t.amount)});return Object.entries(map).map(([k,total])=>{const [month,kind,category,subcategory]=k.split('|');return {month,kind,category,subcategory,total}})}
 const DEMO_HOLDINGS=[{id:'h1',platform:'Stockbit',asset_type:'stock_idx',symbol:'BBCA',quantity:200,avg_cost:8900,currency:'IDR'},{id:'h2',platform:'Stockbit',asset_type:'stock_idx',symbol:'TLKM',quantity:500,avg_cost:3100,currency:'IDR'},{id:'h3',platform:'Bibit',asset_type:'fund',fund_id:2058,name:'Sucorinvest Money Market Fund',quantity:2500,avg_cost:1950,currency:'IDR'},{id:'h4',platform:'Bibit',asset_type:'bond',name:'ORI (SBN ritel)',manual_value:1000000,manual_cost:1000000},{id:'h5',platform:'Gotrade',asset_type:'stock_us',symbol:'VOO',quantity:0.15,avg_cost:520,currency:'USD'},{id:'h6',platform:'GORO',asset_type:'property',name:'Properti GORO',manual_value:1250000,manual_cost:1200000}];
 const DEMO_PRICES=[{key:'IDX:BBCA',price:9325,change_pct:0.8,fetched_at:new Date().toISOString()},{key:'IDX:TLKM',price:2890,change_pct:-1.2},{key:'FUND:2058',price:2005.19,change_pct:0.01},{key:'US:VOO',price:561.4,change_pct:0.4},{key:'FX:USDIDR',price:18194,change_pct:0.2}];
 const DEMO_HISTORY=Array.from({length:30},(_,i)=>{const d=new Date(Date.now()-(29-i)*864e5);const iso=`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;return {platform:'All',recorded_on:iso,value:Math.round(10700000+i*35000+Math.sin(i/3)*180000),cost:10500000+i*25000}});
