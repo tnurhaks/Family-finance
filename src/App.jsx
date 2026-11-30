@@ -94,12 +94,12 @@ function AccountSheet({existing,currentBalance,onClose,onSave}) {
   const isCredit0=existing?.kind==='credit';
   const [name,setName]=useState(existing?.name||''),[visibility,setVisibility]=useState(existing?.visibility||'private'),[kind,setKind]=useState(existing?.kind||'bank'),
     [opening,setOpening]=useState(String(existing&&!isCredit0?Math.round((currentBalance??0)*100)/100:'0')),
-    [limit,setLimit]=useState(String(existing?.credit_limit??'')),[currency,setCurrency]=useState(existing?.currency||'IDR'),
+    [limit,setLimit]=useState(String(existing?.credit_limit??'')),[currency,setCurrency]=useState(existing?.currency||'IDR'),[dueDay,setDueDay]=useState(String(existing?.due_day??'')),[payer,setPayer]=useState(existing?.bill_payer||''),
     [available,setAvailable]=useState(String(existing&&isCredit0?Math.round((Number(existing.credit_limit||0)+(currentBalance??0))*100)/100:'')),
     [saving,setSaving]=useState(false),[error,setError]=useState('');
   const credit=kind==='credit';
   const used=credit&&limit!==''&&available!==''?Number(limit)-Number(available):0;
-  async function submit(e){e.preventDefault();setError('');if(credit&&Number(available)>Number(limit)){setError('Available limit can\'t be higher than the total limit.');return}setSaving(true);try{await onSave({name:name.trim(),visibility,kind,currency:credit?'IDR':currency,credit_limit:credit?Number(limit):null,current_balance:credit?-(Number(limit)-Number(available)):Number(opening)},existing);onClose()}catch(err){setError(err.message||'Couldn\'t save the account.')}finally{setSaving(false)}}
+  async function submit(e){e.preventDefault();setError('');if(credit&&Number(available)>Number(limit)){setError('Available limit can\'t be higher than the total limit.');return}setSaving(true);try{await onSave({name:name.trim(),visibility,kind,currency:credit?'IDR':currency,...(credit?{due_day:dueDay?Math.min(31,Math.max(1,Number(dueDay))):null,bill_payer:payer.trim()||null}:{}),credit_limit:credit?Number(limit):null,current_balance:credit?-(Number(limit)-Number(available)):Number(opening)},existing);onClose()}catch(err){setError(err.message||'Couldn\'t save the account.')}finally{setSaving(false)}}
   return <Sheet title={existing?'Edit account':'New account'} onClose={onClose}><form className="form sheet-form" onSubmit={submit}>
     <Segmented label="Account type" value={kind} onChange={setKind} options={[{value:'bank',label:'Bank / e-wallet'},{value:'credit',label:'Credit card'}]}/>
     <label>{credit?'Card name':'Account name'}<input autoFocus required maxLength={80} value={name} onChange={e=>setName(e.target.value)} placeholder={credit?'e.g. BCA Credit Card':'e.g. BCA'}/></label>
@@ -107,6 +107,7 @@ function AccountSheet({existing,currentBalance,onClose,onSave}) {
     {credit?<>
       <label>Total limit (Rp)<input type="number" inputMode="numeric" min="0" step="1" required value={limit} onChange={e=>setLimit(e.target.value)} placeholder="e.g. 15000000"/></label>
       <label>Available limit now (Rp)<input type="number" inputMode="numeric" min="0" step="0.01" required value={available} onChange={e=>setAvailable(e.target.value)} placeholder="Check your banking app"/></label>
+      <div className="form-pair"><label>Bill due day <span className="optional">(optional)</span><input type="number" inputMode="numeric" min="1" max="31" value={dueDay} onChange={e=>setDueDay(e.target.value)} placeholder="e.g. 28"/></label><label>Paid by <span className="optional">(optional)</span><input value={payer} maxLength={40} onChange={e=>setPayer(e.target.value)} placeholder="e.g. Vitto"/></label></div>
       {limit!==''&&available!==''&&<div className="context-note"><CreditCard size={16}/> Used {number(Math.max(0,used))} of {number(limit)}. Spending on this card lowers the available limit; paying the bill (a transfer to the card) restores it.</div>}
     </>:<>
       <label>Currency<select value={currency} onChange={e=>setCurrency(e.target.value)}><option value="IDR">IDR — Rupiah</option><option value="USD">USD — US dollar</option><option value="SGD">SGD — Singapore dollar</option></select></label>
@@ -294,6 +295,36 @@ function monthBudget(budgets,year,groups){
 }
 const localToday=()=>{const d=new Date();return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`};
 // Budget harian: budget Kebutuhan+Keinginan dibagi per hari, plus jatah aman untuk sisa bulan.
+// Tagihan kartu kredit: dari email jatuh tempo (CC BCA) atau perkiraan dari tanggal jatuh tempo + saldo terpakai.
+function CardBills({accounts,transactions,bills=[],hidden}){
+  const cards=accounts.filter(a=>a.kind==='credit');if(!cards.length)return null;
+  const today=localToday();
+  const addDays=(d,n)=>{const x=new Date(`${d}T12:00:00`);x.setDate(x.getDate()+n);return `${x.getFullYear()}-${pad2(x.getMonth()+1)}-${pad2(x.getDate())}`};
+  const nextDue=day=>{const [y,m]=today.split('-').map(Number);for(const k of [0,1]){const mm=new Date(y,m-1+k,1);const last=new Date(mm.getFullYear(),mm.getMonth()+1,0).getDate();const d=`${mm.getFullYear()}-${pad2(mm.getMonth()+1)}-${pad2(Math.min(day,last))}`;if(d>=today)return d}return null};
+  const daysTo=d=>Math.round((new Date(`${d}T12:00:00`)-new Date(`${today}T12:00:00`))/864e5);
+  const rows=cards.map(a=>{
+    const owed=Math.max(0,-getBalance(a,transactions));
+    const bill=bills.filter(b=>b.account_id===a.id).sort((x,y)=>y.due_date.localeCompare(x.due_date))[0];
+    const fresh=bill&&bill.due_date>=addDays(today,-5);
+    const due=fresh?bill.due_date:a.due_day?nextDue(a.due_day):null;
+    const amount=fresh?Number(bill.amount_due):owed;
+    const since=fresh&&bill.statement_date?bill.statement_date:(due?addDays(due,-20):today);
+    const paidAmt=sum(transactions.filter(t=>t.kind==='transfer'&&t.to_account_id===a.id&&t.occurred_on>=since),t=>t.amount);
+    const paid=amount>0&&paidAmt>=amount*0.999;
+    return {a,owed,due,amount,min:fresh?Number(bill.min_due||0):0,exact:!!fresh,paid,days:due?daysTo(due):null};
+  }).sort((x,y)=>(x.paid-y.paid)||((x.days??999)-(y.days??999)));
+  return <section className="surface card-bills" aria-label="Credit card bills">
+    <div className="panel-heading"><div><span className="eyebrow">CREDIT CARD BILLS</span><h3>What's due</h3></div></div>
+    {rows.map(r=>{const tone=r.paid?'ok':r.days==null?'':r.days<0?'late':r.days<=3?'soon':r.days<=7?'near':'';
+      return <div className={`cb-row ${tone}`} key={r.a.id}>
+        <span className="cb-icon"><CreditCard size={17}/></span>
+        <div className="cb-main"><strong>{r.a.name}{r.a.bill_payer?<em> · paid by {r.a.bill_payer}</em>:null}</strong>
+          <small>{r.exact?`Statement bill${r.min?` · min ${hidden?'•••':number(r.min)}`:''}`:r.due?'Estimated from current balance':'Set the due day in the account to get reminders'}</small></div>
+        <div className="cb-side"><strong>{hidden?'Rp •••':number(r.amount)}</strong>
+          <span className="cb-chip">{r.paid?'✓ Paid':r.days==null?'—':r.days<0?`${-r.days}d overdue`:r.days===0?'Due today':`Due ${dateLabel(r.due).replace(/ \d{4}$/,'')} · ${r.days}d`}</span></div>
+      </div>})}
+  </section>;
+}
 function DailyBudget({ownedTx,budgets,month,hidden}){
   const y=Number(month.slice(0,4));
   const {from,to}=periodRange(month);
@@ -373,7 +404,7 @@ function FinancialReport({accounts,transactions,ownedTx,budgets=[],month,hidden}
     <PillBox title="Breakdown of Costs" className="rp-wide"><BudgetBars rows={costRows} hidden={hidden}/></PillBox>
   </section>;
 }
-function Dashboard({budgets=[],user,accounts,allAccounts,transactions,scope,month,hidden,setHidden,onPage,onNew,onEdit,onDelete,pendingCount,onReview,fetchTotals,dataVersion,onOpenCategory,onWeekly}) {
+function Dashboard({bills=[],budgets=[],user,accounts,allAccounts,transactions,scope,month,hidden,setHidden,onPage,onNew,onEdit,onDelete,pendingCount,onReview,fetchTotals,dataVersion,onOpenCategory,onWeekly}) {
   const ids=useMemo(()=>new Set(accounts.map(x=>x.id)),[accounts]);
   // Transaksi milik rekening yang sedang ditampilkan (sumber) — dipakai untuk pemasukan/pengeluaran.
   const ownedTx=useMemo(()=>transactions.filter(t=>ids.has(t.account_id)),[transactions,ids]);
@@ -391,6 +422,7 @@ function Dashboard({budgets=[],user,accounts,allAccounts,transactions,scope,mont
     {pendingCount>0&&<button className="review-banner" onClick={onReview}><Mail size={18}/><span><strong>{pendingCount} Gmail transaction{pendingCount>1?'s':''}</strong> waiting for your review</span><ArrowRight size={16}/></button>}
     <div className="summary-grid four"><div className="summary-card"><div className="summary-icon income-icon"><ArrowDownLeft size={20}/></div><div><span>Income</span><strong>{formatValue(income,hidden)}</strong><small><TrendingUp size={13}/> Excl. transfers & asset sales</small></div></div><div className="summary-card"><div className="summary-icon expense-icon"><ArrowUpRight size={20}/></div><div><span>Spending</span><strong>{formatValue(expense,hidden)}</strong><small><TrendingDown size={13}/> Kebutuhan + Keinginan</small></div></div><div className="summary-card"><div className="summary-icon saving-icon"><PiggyBank size={20}/></div><div><span>Saved</span><strong>{formatValue(saving,hidden)}</strong><small><PiggyBank size={13}/> Tabungan category</small></div></div><div className="summary-card"><div className="summary-icon net-icon"><BarChart3 size={20}/></div><div><span>Left over</span><strong>{formatValue(income-expense-saving,hidden)}</strong><small>Income − spending − saved</small></div></div></div>
     {accounts.length===0&&<div className="start-card"><div><span className="eyebrow">START HERE</span><h3>No accounts yet.</h3><p>Add a shared or private account, then record your first transaction.</p></div><button className="btn btn-primary" onClick={()=>onNew('account')}><Plus size={17}/> Add account</button></div>}
+    <CardBills accounts={accounts} transactions={transactions} bills={bills} hidden={hidden}/>
     <DailyBudget ownedTx={ownedTx} budgets={budgets} month={month} hidden={hidden}/>
     <FinancialReport accounts={accounts} transactions={transactions} ownedTx={ownedTx} budgets={budgets} month={month} hidden={hidden}/>
     <CategoryBreakdown transactions={transactions} ownedIds={ids} month={month} hidden={hidden} fetchTotals={fetchTotals} dataVersion={dataVersion} onOpen={onOpenCategory}/>
@@ -685,7 +717,7 @@ function FamilyPage({household,user,members,me,isDemo,onCopy,onSignOut,onExitDem
   </div></div>;
 }
 
-function FinanceShell({user,household,accounts,transactions,budgets,inbox,members,me,fetchTotals,dataVersion,gmail,assets=[],onSaveAssets,onDeleteAsset,onMarkReviewed,goals=[],onSaveGoal,onDeleteGoal,onSetGoalSaved,holdings=[],prices=[],portfolioHistory=[],onSaveHolding,onDeleteHolding,onRefreshPrices,searchFund,onSaveAccount,onSaveTransaction,onDeleteAccount,onDeleteTransaction,onSaveBudget,onDeleteBudget,onRejectInbox,onToggleShare,onRefresh,onSignOut,onSetCycle,isDemo=false,sync='online',busy=false}) {
+function FinanceShell({user,household,accounts,transactions,budgets,inbox,members,me,fetchTotals,dataVersion,gmail,assets=[],onSaveAssets,onDeleteAsset,onMarkReviewed,goals=[],onSaveGoal,onDeleteGoal,onSetGoalSaved,holdings=[],prices=[],portfolioHistory=[],onSaveHolding,onDeleteHolding,onRefreshPrices,searchFund,onSaveAccount,onSaveTransaction,onDeleteAccount,onDeleteTransaction,onSaveBudget,onDeleteBudget,onRejectInbox,onToggleShare,onRefresh,onSignOut,onSetCycle,bills=[],isDemo=false,sync='online',busy=false}) {
   setFxFromPrices(prices);
   CYCLE=Number(household?.budget_start_day)||1;
   const pockets=useMemo(()=>pocketValues(holdings,prices),[holdings,prices]);
@@ -727,7 +759,7 @@ function FinanceShell({user,household,accounts,transactions,budgets,inbox,member
       <div className="mobile-page-title"><span>{current.label}</span><strong>{household.name}</strong></div>
       <main className="main-content" id="main-content">
         {page!=='family'&&page!=='invest'&&<div className="toolbar">{page!=='budget'?<div className="scope-control"><span className="toolbar-caption">Show</span><Segmented label="Account scope" value={scope} onChange={setScope} options={[{value:'all',label:'All'},{value:'shared',label:'Shared'},{value:'private',label:'Private'}]}/></div>:<div className="scope-control"><span className="toolbar-caption">Family budget</span></div>}{page!=='accounts'&&page!=='transactions'&&<MonthPicker value={month} onChange={setMonth}/>}</div>}
-        {page==='dashboard'&&<Dashboard budgets={budgets} user={user} accounts={filteredAccounts} allAccounts={accounts} transactions={transactions} scope={scope} month={month} hidden={hidden} setHidden={setHidden} onPage={setPage} onNew={newItem} onEdit={t=>setModal({type:'transaction',item:t})} onDelete={deleteTx} pendingCount={inbox.length} onReview={goReview} fetchTotals={fetchTotals} dataVersion={dataVersion} onWeekly={()=>setWeeklyOpen(true)} onOpenCategory={(group,sub)=>{setTxPreset({group,sub,month,at:Date.now()});setTxTab('history');setPage('transactions')}}/>}
+        {page==='dashboard'&&<Dashboard bills={bills} budgets={budgets} user={user} accounts={filteredAccounts} allAccounts={accounts} transactions={transactions} scope={scope} month={month} hidden={hidden} setHidden={setHidden} onPage={setPage} onNew={newItem} onEdit={t=>setModal({type:'transaction',item:t})} onDelete={deleteTx} pendingCount={inbox.length} onReview={goReview} fetchTotals={fetchTotals} dataVersion={dataVersion} onWeekly={()=>setWeeklyOpen(true)} onOpenCategory={(group,sub)=>{setTxPreset({group,sub,month,at:Date.now()});setTxTab('history');setPage('transactions')}}/>}
         {page==='transactions'&&<TransactionsPage items={scopedTransactions} month={month} accounts={accounts} userId={user.id} hidden={hidden} onEdit={t=>setModal({type:'transaction',item:t})} onDelete={deleteTx} onNew={newItem} inbox={inbox} onApproveInbox={it=>setModal({type:'transaction',draft:it})} onRejectInbox={rejectInbox} tab={txTab} setTab={setTxTab} preset={txPreset}/>}
         {page==='budget'&&<BudgetPage budgets={budgets} fetchTotals={fetchTotals} dataVersion={dataVersion} month={month} hidden={hidden} shareInfo={shareInfo} onEditBudget={b=>setModal({type:'budget',item:b})} onNewBudget={()=>setModal({type:'budget'})}/>}
         {page==='accounts'&&<AccountsPage pockets={pockets} accounts={filteredAccounts} transactions={transactions} userId={user.id} hidden={hidden} onEdit={a=>setModal({type:'account',item:a})} onDelete={deleteAccount} onNew={newItem} assets={assets} onUpdateAssets={()=>setModal({type:'assets'})} onEditAsset={a=>setModal({type:'assets',item:a})} goals={goals} budgets={budgets} onNewGoal={()=>setModal({type:'goal'})} onEditGoal={g=>setModal({type:'goal',item:g})} onDepositGoal={g=>setModal({type:'deposit',item:g})} onOpenInvest={()=>setPage('invest')}/>}
@@ -750,12 +782,12 @@ function FinanceShell({user,household,accounts,transactions,budgets,inbox,member
 }
 
 function LiveApp(){
-  const [user,setUser]=useState(undefined),[household,setHousehold]=useState(undefined),[accounts,setAccounts]=useState([]),[transactions,setTransactions]=useState([]),[budgets,setBudgets]=useState([]),[inbox,setInbox]=useState([]),[members,setMembers]=useState([]),[tokenStatus,setTokenStatus]=useState(null),[assets,setAssets]=useState([]),[goals,setGoals]=useState([]),[holdings,setHoldings]=useState([]),[prices,setPrices]=useState([]),[portfolioHistory,setPortfolioHistory]=useState([]),[dataVersion,setDataVersion]=useState(0),[busy,setBusy]=useState(false),[sync,setSync]=useState('connecting'),[error,setError]=useState(''),[reload,setReload]=useState(0);
+  const [user,setUser]=useState(undefined),[household,setHousehold]=useState(undefined),[accounts,setAccounts]=useState([]),[transactions,setTransactions]=useState([]),[budgets,setBudgets]=useState([]),[inbox,setInbox]=useState([]),[members,setMembers]=useState([]),[tokenStatus,setTokenStatus]=useState(null),[assets,setAssets]=useState([]),[goals,setGoals]=useState([]),[holdings,setHoldings]=useState([]),[prices,setPrices]=useState([]),[portfolioHistory,setPortfolioHistory]=useState([]),[bills,setBills]=useState([]),[dataVersion,setDataVersion]=useState(0),[busy,setBusy]=useState(false),[sync,setSync]=useState('connecting'),[error,setError]=useState(''),[reload,setReload]=useState(0);
   const pinLock=usePinLock(user?.id);
   useEffect(()=>{if(!configured)return;let alive=true;supabase.auth.getUser().then(({data,error})=>{if(!alive)return;setUser(data?.user||null);if(error&&error.name!=='AuthSessionMissingError'&&!/session missing/i.test(error.message||''))setError(error.message)}).catch(err=>{if(alive){setUser(null);setError(err.message)}});const {data:{subscription}}=supabase.auth.onAuthStateChange((_event,session)=>{if(!alive)return;setUser(session?.user||null);if(!session){setHousehold(undefined);setAccounts([]);setTransactions([]);setBudgets([]);setInbox([])}});return()=>{alive=false;subscription.unsubscribe()}},[]);
   useEffect(()=>{if(!user)return;let alive=true;setHousehold(undefined);(async()=>{try{const {data:member,error:e}=await supabase.from('household_members').select('household_id').eq('user_id',user.id).maybeSingle();if(e)throw e;if(!member){if(alive)setHousehold(null);return}const {data:h,error:he}=await supabase.from('households').select('*').eq('id',member.household_id).single();if(he)throw he;if(alive)setHousehold(h)}catch(err){if(alive){setError(err.message);setHousehold(null)}}})();return()=>{alive=false}},[user?.id,reload]);
   const loadData=useCallback(async()=>{if(!household?.id)return;setBusy(true);try{
-    const [a,t,b,i,m,ts,as,gl,ih,mp,ph]=await Promise.all([
+    const [a,t,b,i,m,ts,as,gl,ih,mp,ph,cb]=await Promise.all([
       supabase.from('accounts').select('*').eq('household_id',household.id).order('created_at'),
       supabase.from('transactions').select('*').eq('household_id',household.id).order('occurred_on',{ascending:false}).order('created_at',{ascending:false}).limit(3000),
       supabase.from('budgets').select('*').eq('household_id',household.id),
@@ -766,10 +798,11 @@ function LiveApp(){
       supabase.from('savings_goals').select('*').eq('household_id',household.id).order('created_at'),
       supabase.from('investment_holdings').select('*').eq('household_id',household.id).order('created_at'),
       supabase.from('market_prices').select('*'),
-      supabase.from('portfolio_history').select('*').eq('household_id',household.id).order('recorded_on')]);
+      supabase.from('portfolio_history').select('*').eq('household_id',household.id).order('recorded_on'),
+      supabase.from('card_bills').select('*').eq('household_id',household.id).order('due_date',{ascending:false}).limit(24)]);
     const firstError=[a,t,b,i,m,as,gl].find(r=>r.error)?.error;if(firstError)throw firstError;
     const ids=(m.data||[]).map(x=>x.user_id);const p=await supabase.from('profiles').select('*').in('id',ids);if(p.error)throw p.error;
-    setAccounts(a.data||[]);setTransactions(t.data||[]);setBudgets(b.data||[]);setInbox(i.data||[]);setMembers(p.data||[]);setTokenStatus(ts.error?null:ts.data);setAssets(as.data||[]);setGoals(gl.data||[]);setHoldings(ih.error?[]:ih.data||[]);setPrices(mp.error?[]:mp.data||[]);setPortfolioHistory(ph.error?[]:ph.data||[]);setDataVersion(v=>v+1);setError('')
+    setAccounts(a.data||[]);setTransactions(t.data||[]);setBudgets(b.data||[]);setInbox(i.data||[]);setMembers(p.data||[]);setTokenStatus(ts.error?null:ts.data);setAssets(as.data||[]);setGoals(gl.data||[]);setHoldings(ih.error?[]:ih.data||[]);setPrices(mp.error?[]:mp.data||[]);setPortfolioHistory(ph.error?[]:ph.data||[]);setBills(cb.error?[]:cb.data||[]);setDataVersion(v=>v+1);setError('')
   }catch(e){setError(e.message||'Couldn\'t load data — check your connection.')}finally{setBusy(false)}},[household?.id]);
   useEffect(()=>{loadData()},[loadData]);
   useEffect(()=>{if(!household?.id)return;setSync('connecting');const f='household_id=eq.'+household.id;const channel=supabase.channel('family-finance-'+household.id).on('postgres_changes',{event:'*',schema:'public',table:'accounts',filter:f},loadData).on('postgres_changes',{event:'*',schema:'public',table:'transactions',filter:f},loadData).on('postgres_changes',{event:'*',schema:'public',table:'budgets',filter:f},loadData).on('postgres_changes',{event:'*',schema:'public',table:'inbox_items',filter:f},loadData).on('postgres_changes',{event:'*',schema:'public',table:'asset_snapshots',filter:f},loadData).on('postgres_changes',{event:'*',schema:'public',table:'savings_goals',filter:f},loadData).on('postgres_changes',{event:'*',schema:'public',table:'investment_holdings',filter:f},loadData).on('postgres_changes',{event:'*',schema:'public',table:'market_prices'},loadData).subscribe(s=>{if(s==='SUBSCRIBED')setSync('online');else if(s==='CLOSED'||s==='TIMED_OUT'||s==='CHANNEL_ERROR')setSync('offline');else setSync('connecting')});const onFocus=()=>loadData();window.addEventListener('focus',onFocus);window.addEventListener('online',onFocus);return()=>{supabase.removeChannel(channel);window.removeEventListener('focus',onFocus);window.removeEventListener('online',onFocus)}},[household?.id,loadData]);
@@ -807,7 +840,7 @@ function LiveApp(){
   if(!household)return <><Setup onDone={()=>setReload(x=>x+1)}/>{error&&<div className="fixed-error">{error}</div>}</>;
   const me=members.find(m=>m.id===user.id)||{id:user.id,display_name:user.user_metadata?.display_name||'Me',share_totals:false};
   if(pinLock.locked)return <PinLockScreen uid={user.id} name={me.display_name} onUnlock={pinLock.unlock} onForgot={()=>supabase.auth.signOut()}/>;
-  return <><FinanceShell onSetCycle={async d=>{const {error}=await supabase.rpc('set_budget_start_day',{p_day:d});if(error)throw error;setHousehold(h=>({...h,budget_start_day:d}))}} user={user} household={household} accounts={accounts} transactions={transactions} budgets={budgets} inbox={inbox} members={members.length?members:[me]} me={me} fetchTotals={fetchTotals} dataVersion={dataVersion} gmail={gmail} assets={assets} onSaveAssets={onSaveAssets} onDeleteAsset={onDeleteAsset} onMarkReviewed={onMarkReviewed} goals={goals} onSaveGoal={onSaveGoal} onDeleteGoal={onDeleteGoal} onSetGoalSaved={onSetGoalSaved} holdings={holdings} prices={prices} portfolioHistory={portfolioHistory} onSaveHolding={onSaveHolding} onDeleteHolding={onDeleteHolding} onRefreshPrices={onRefreshPrices} searchFund={searchFund} onSaveAccount={onSaveAccount} onSaveTransaction={onSaveTransaction} onDeleteAccount={onDeleteAccount} onDeleteTransaction={onDeleteTransaction} onSaveBudget={onSaveBudget} onDeleteBudget={onDeleteBudget} onRejectInbox={onRejectInbox} onToggleShare={onToggleShare} onRefresh={loadData} onSignOut={()=>supabase.auth.signOut()} sync={sync} busy={busy}/>{error&&<div className="fixed-error" role="alert">{error} <button onClick={loadData}>Retry</button></div>}</>;
+  return <><FinanceShell bills={bills} onSetCycle={async d=>{const {error}=await supabase.rpc('set_budget_start_day',{p_day:d});if(error)throw error;setHousehold(h=>({...h,budget_start_day:d}))}} user={user} household={household} accounts={accounts} transactions={transactions} budgets={budgets} inbox={inbox} members={members.length?members:[me]} me={me} fetchTotals={fetchTotals} dataVersion={dataVersion} gmail={gmail} assets={assets} onSaveAssets={onSaveAssets} onDeleteAsset={onDeleteAsset} onMarkReviewed={onMarkReviewed} goals={goals} onSaveGoal={onSaveGoal} onDeleteGoal={onDeleteGoal} onSetGoalSaved={onSetGoalSaved} holdings={holdings} prices={prices} portfolioHistory={portfolioHistory} onSaveHolding={onSaveHolding} onDeleteHolding={onDeleteHolding} onRefreshPrices={onRefreshPrices} searchFund={searchFund} onSaveAccount={onSaveAccount} onSaveTransaction={onSaveTransaction} onDeleteAccount={onDeleteAccount} onDeleteTransaction={onDeleteTransaction} onSaveBudget={onSaveBudget} onDeleteBudget={onDeleteBudget} onRejectInbox={onRejectInbox} onToggleShare={onToggleShare} onRefresh={loadData} onSignOut={()=>supabase.auth.signOut()} sync={sync} busy={busy}/>{error&&<div className="fixed-error" role="alert">{error} <button onClick={loadData}>Retry</button></div>}</>;
 }
 function ConfigMissing(){return <div className="onboard-page"><div className="onboard-card"><Brand/><WelcomeBadge name="Ready to go"/><h1>Family Finance is ready.</h1><p className="muted">Explore the design with sample data, or add your Supabase settings to use real accounts.</p><div className="config-steps"><p>To connect the cloud, fill in <code>.env</code>:</p><code>VITE_SUPABASE_URL=...<br/>VITE_SUPABASE_PUBLISHABLE_KEY=...</code></div><button className="btn btn-primary full" onClick={()=>window.location.assign('?demo=1')}>Explore the demo <ArrowRight size={18}/></button><p className="tiny-note">The demo doesn't use a database or save real transactions.</p></div></div>}
 
