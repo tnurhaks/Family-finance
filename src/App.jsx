@@ -365,6 +365,35 @@ function DailyBudget({ownedTx,budgets,month,hidden}){
     </div>}
   </section>;
 }
+// Laju periode: % hari yang sudah lewat vs % budget yang masih tersisa.
+function PeriodPace({ownedTx,budgets,month,hidden}){
+  const y=Number(month.slice(0,4));const {from,to}=periodRange(month);
+  const dayMs=864e5,toDate=d=>new Date(`${d}T12:00:00`);
+  const days=Math.round((toDate(to)-toDate(from))/dayMs)+1;
+  const today=localToday(),cur=periodOf(today);
+  const passed=month<cur?days:month>cur?0:Math.round((toDate(today)-toDate(from))/dayMs)+1;
+  const daysPct=passed/days;
+  const groups=['Kebutuhan','Keinginan'].map(g=>{const plan=monthBudget(budgets,y,[g]);const spent=sum(ownedTx.filter(t=>inPeriod(t.occurred_on,month)&&isSpending(t)&&t.category===g),t=>t.amount);return {g,plan,spent,left:plan-spent,leftPct:plan?(plan-spent)/plan:NaN}});
+  const plan=sum(groups,x=>x.plan),spent=sum(groups,x=>x.spent),left=plan-spent,leftPct=plan?left/plan:NaN;
+  const usedPct=plan?spent/plan:NaN;
+  const status=!plan?null:usedPct<=daysPct+0.02?'ok':usedPct<=daysPct+0.12?'warn':'over';
+  const pct=v=>Number.isFinite(v)?`${Math.round(v*100)}%`:'—';
+  const money=v=>hidden?'Rp •••':number(Math.round(v));
+  const msg=!plan?'Set Kebutuhan and Keinginan budgets to see your pace.':status==='ok'?`On track — ${pct(daysPct)} of the period has passed and ${pct(leftPct)} of the budget is still left.`:status==='warn'?`A bit fast — you've used ${pct(usedPct)} of the budget in ${pct(daysPct)} of the period.`:`Spending ahead of time — ${pct(usedPct)} of the budget used with only ${pct(daysPct)} of the period gone.`;
+  return <section className="surface pace-card" aria-label="Budget pace">
+    <div className="panel-heading"><div><span className="eyebrow">BUDGET PACE · {monthLabel(month).toUpperCase()}{CYCLE>1?` · ${periodHint(month).toUpperCase()}`:''}</span><h3>Time passed vs budget left</h3></div></div>
+    <div className="pace-big">
+      <div><span>Days passed</span><strong>{pct(daysPct)}</strong><small>{passed} of {days} days</small></div>
+      <div className={`pace-left ${status||''}`}><span>Budget left</span><strong>{pct(leftPct)}</strong><small>{money(Math.max(0,left))} of {money(plan)}</small></div>
+    </div>
+    <div className="pace-bars" aria-hidden="true">
+      <div className="pace-bar"><em>Time</em><span><i className="time" style={{width:`${Math.min(100,daysPct*100)}%`}}/></span></div>
+      <div className="pace-bar"><em>Budget used</em><span><i className={`used ${status||''}`} style={{width:`${Math.min(100,(usedPct||0)*100)}%`}}/><b style={{left:`${Math.min(100,daysPct*100)}%`}}/></span></div>
+    </div>
+    <p className={`pace-msg ${status||''}`}>{msg}</p>
+    <div className="pace-groups">{groups.map(x=><div key={x.g}><span>{x.g}</span><strong className={x.plan&&x.spent/x.plan>daysPct+0.12?'bad':''}>{pct(x.leftPct)} left</strong><small>{money(Math.max(0,x.left))} of {money(x.plan)}</small></div>)}</div>
+  </section>;
+}
 function FinancialReport({accounts,transactions,ownedTx,budgets=[],month,hidden}){
   const year=Number(month.slice(0,4));
   const cur=ownedTx.filter(t=>inPeriod(t.occurred_on,month));
@@ -424,7 +453,7 @@ function Dashboard({bills=[],budgets=[],user,accounts,allAccounts,transactions,s
     {accounts.length===0&&<div className="start-card"><div><span className="eyebrow">START HERE</span><h3>No accounts yet.</h3><p>Add a shared or private account, then record your first transaction.</p></div><button className="btn btn-primary" onClick={()=>onNew('account')}><Plus size={17}/> Add account</button></div>}
     <CardBills accounts={accounts} transactions={transactions} bills={bills} hidden={hidden}/>
     <DailyBudget ownedTx={ownedTx} budgets={budgets} month={month} hidden={hidden}/>
-    <FinancialReport accounts={accounts} transactions={transactions} ownedTx={ownedTx} budgets={budgets} month={month} hidden={hidden}/>
+    <PeriodPace ownedTx={ownedTx} budgets={budgets} month={month} hidden={hidden}/>
     <CategoryBreakdown transactions={transactions} ownedIds={ids} month={month} hidden={hidden} fetchTotals={fetchTotals} dataVersion={dataVersion} onOpen={onOpenCategory}/>
     <section className="surface recent-section"><div className="panel-heading"><div><span className="eyebrow">ACTIVITY</span><h3>Recent transactions</h3></div><button className="link-button view-all" onClick={()=>onPage('transactions')}>See all <ArrowRight size={16}/></button></div><TransactionList items={transactions.filter(t=>(ids.has(t.account_id)||ids.has(t.to_account_id))&&t.occurred_on.startsWith(month)).slice(0,5)} accounts={allAccounts||accounts} userId={user.id} hidden={hidden} onEdit={onEdit} onDelete={onDelete} emptyAction={accounts.length?()=>onNew('transaction'):undefined}/></section>
   </div>;
