@@ -394,45 +394,6 @@ function PeriodPace({ownedTx,budgets,month,hidden}){
     <div className="pace-groups">{groups.map(x=><div key={x.g}><span>{x.g}</span><strong className={x.plan&&x.spent/x.plan>daysPct+0.12?'bad':''}>{pct(x.leftPct)} left</strong><small>{money(Math.max(0,x.left))} of {money(x.plan)}</small></div>)}</div>
   </section>;
 }
-function FinancialReport({accounts,transactions,ownedTx,budgets=[],month,hidden}){
-  const year=Number(month.slice(0,4));
-  const cur=ownedTx.filter(t=>inPeriod(t.occurred_on,month));
-  const income=sum(cur.filter(isRealIncome),t=>t.amount),spend=sum(cur.filter(isSpending),t=>t.amount),saved=sum(cur.filter(isSaving),t=>t.amount);
-  const planned=monthBudget(budgets,year,['Kebutuhan','Keinginan']);
-  const cashAccts=accounts.filter(a=>a.kind!=='credit');
-  const months=Array.from({length:6},(_,i)=>shiftMonth(month,i-5));
-  const balanceAt=end=>sum(cashAccts,a=>(Number(a.opening_balance)+transactions.filter(t=>t.occurred_on<=end).reduce((n,t)=>n+txDelta(t,a.id),0))*fxRate(a.currency));
-  const inflow=sum(transactions.filter(t=>inPeriod(t.occurred_on,month)),t=>Math.max(0,cashAccts.reduce((n,a)=>n+txDelta(t,a.id),0)));
-  const outflow=sum(transactions.filter(t=>inPeriod(t.occurred_on,month)),t=>Math.max(0,-cashAccts.reduce((n,a)=>n+txDelta(t,a.id),0)));
-  const endBars=months.map(m=>({label:shortMonth(m),value:balanceAt(periodRange(m).to)}));
-  const stack=months.map(m=>{const sl=ownedTx.filter(t=>inPeriod(t.occurred_on,m)&&t.kind==='expense');return {label:shortMonth(m),Kebutuhan:sum(sl.filter(t=>t.category==='Kebutuhan'),t=>t.amount),Keinginan:sum(sl.filter(t=>t.category==='Keinginan'),t=>t.amount),Tabungan:sum(sl.filter(t=>t.category==='Tabungan'),t=>t.amount),income:sum(ownedTx.filter(t=>inPeriod(t.occurred_on,m)).filter(isRealIncome),t=>t.amount)}});
-  const bySub={};cur.filter(isSpending).forEach(t=>{const k=t.subcategory||t.category;bySub[k]=(bySub[k]||0)+Number(t.amount)});
-  const subs=Object.entries(bySub).map(([name,value])=>({name,value})).sort((a,b)=>b.value-a.value);
-  const donut=subs.length>6?[...subs.slice(0,5),{name:'Rest',value:sum(subs.slice(5),x=>x.value)}]:subs;
-  const subBudget=budgets.filter(b=>b.year===year&&b.subcategory&&b.category!=='Tabungan');
-  const costRows=[...new Set([...subBudget.map(b=>b.subcategory),...Object.keys(bySub)])].map(name=>({name,budget:sum(subBudget.filter(b=>b.subcategory===name),b=>b.monthly_amount),actual:bySub[name]||0})).filter(r=>r.budget||r.actual).sort((a,b)=>Math.max(b.actual,b.budget)-Math.max(a.actual,a.budget)).slice(0,8);
-  const pct=(a,b)=>b>0?a/b:NaN;
-  return <section className="report-sheet" aria-label="Monthly financial report">
-    <Band title={`Financial Report : ${monthLabel(month)}`}/>
-    <div className="rp-gauges">
-      <Gauge value={pct(saved,income)} label="Savings rate" sub="Saved ÷ income"/>
-      <Gauge value={pct(spend,income)} label="Spending ratio" sub="Spending ÷ income"/>
-      <Gauge value={pct(spend,planned)} label="Budget used" sub={planned?`of ${hidden?'•••':compact(planned)} plan`:'No budget set'}/>
-    </div>
-    <Band title="Cash position" tone="blue"/>
-    <div className="rp-grid">
-      <PillBox title="Cash Balance"><CashBox hidden={hidden} rows={[{label:'Rp',accent:true,value:number(balanceAt(periodRange(month).to)).replace(/^Rp\s?/,'')},{label:'IN',value:number(inflow).replace(/^Rp\s?/,'')},{label:'OUT',value:number(outflow).replace(/^Rp\s?/,'')}]}/></PillBox>
-      <PillBox title="Cash at end of Month"><VBars data={endBars} hidden={hidden}/></PillBox>
-    </div>
-    <Band title="Spending analysis" tone="blue"/>
-    <div className="rp-grid">
-      <PillBox title="Monthly Spending"><StackedLine data={stack} hidden={hidden} series={[{key:'Kebutuhan',label:'Kebutuhan',color:RC.rust},{key:'Keinginan',label:'Keinginan',color:RC.brick},{key:'Tabungan',label:'Tabungan',color:RC.orange}]} line={{key:'income',label:'Income',color:RC.teal}}/></PillBox>
-      <PillBox title="Spending Breakdown"><DonutLabels data={donut} hidden={hidden} centerLabel={hidden?'':compact(spend)}/></PillBox>
-    </div>
-    <Band title="Budget vs actual" tone="blue"/>
-    <PillBox title="Breakdown of Costs" className="rp-wide"><BudgetBars rows={costRows} hidden={hidden}/></PillBox>
-  </section>;
-}
 function Dashboard({bills=[],budgets=[],user,accounts,allAccounts,transactions,scope,month,hidden,setHidden,onPage,onNew,onEdit,onDelete,pendingCount,onReview,fetchTotals,dataVersion,onOpenCategory,onWeekly}) {
   const ids=useMemo(()=>new Set(accounts.map(x=>x.id)),[accounts]);
   // Transaksi milik rekening yang sedang ditampilkan (sumber) — dipakai untuk pemasukan/pengeluaran.
