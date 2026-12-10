@@ -394,7 +394,7 @@ h1, h2, h3, h4 { letter-spacing: -.035em; }
   .account-section-title p { font-size:10px; }
   .start-card { align-items:flex-start; flex-direction:column; }
   .app-footer { display:none; }
-  .bottom-nav { position:fixed; z-index:70; bottom:0; left:0; right:0; height:calc(71px + env(safe-area-inset-bottom, 0px)); display:grid; grid-template-columns:1fr 1fr 1.06fr 1fr 1fr; align-items:start; background:#fffcf2; border-top:1px solid #f4efd9; padding:9px 7px max(8px,env(safe-area-inset-bottom,0px)); box-shadow:0 -4px 25px #283d4611; }
+  .bottom-nav { position:fixed; z-index:70; bottom:0; left:0; right:0; height:calc(71px + env(safe-area-inset-bottom, 0px)); display:grid; grid-template-columns:1fr 1fr 1.06fr 1fr 1fr 1fr; align-items:start; background:#fffcf2; border-top:1px solid #f4efd9; padding:9px 7px max(8px,env(safe-area-inset-bottom,0px)); box-shadow:0 -4px 25px #283d4611; }
   .bottom-nav>button { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:4px; border:0; background:transparent; color:#9aa8af; font-size:10px; font-weight:700; height:51px; padding:4px 0; }
   .bottom-nav>button.active { color:#da5d2b; }
   .bottom-nav>button.active svg { stroke-width:2.5; }
