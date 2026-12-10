@@ -1,5 +1,5 @@
 /* Static-only cache. Never cache Supabase API traffic or financial records. */
-const CACHE = 'family-finance-ui-v2';
+const CACHE = 'family-finance-ui-v3';
 const SHELL = ['/', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png'];
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(SHELL)).then(() => self.skipWaiting()));
