@@ -11,6 +11,8 @@ import {
 import { goalPlan, monthsUntil } from './goals';
 import { InvestPage, HoldingSheet } from './invest';
 import { usePinLock, PinLockScreen, PinCard } from './pin';
+import { MoneyFlow, SpendingCalendar } from './flow';
+import { FamilyTabs, VaultTab, AgendaTab } from './family';
 import { computePortfolio } from './portfolio';
 import { RC, Band, PillBox, Gauge, CashBox, VBars, StackedLine, DonutLabels, BudgetBars } from './report';
 import { TAXONOMY, EXPENSE_GROUPS, INTERNAL_INCOME, isRealIncome, isSpending, isSaving, iconFor, labelFor } from './categories';
@@ -417,6 +419,8 @@ function Dashboard({bills=[],budgets=[],user,accounts,allAccounts,transactions,s
     <CardBills accounts={accounts} transactions={transactions} bills={bills} hidden={hidden}/>
     <DailyBudget ownedTx={ownedTx} budgets={budgets} month={month} hidden={hidden}/>
     <PeriodPace ownedTx={ownedTx} budgets={budgets} month={month} hidden={hidden}/>
+    <MoneyFlow ownedTx={ownedTx} from={periodRange(month).from} to={periodRange(month).to} hidden={hidden} periodLabel={(periodHint(month)||monthLabel(month)).toUpperCase()}/>
+    <SpendingCalendar ownedTx={ownedTx} hidden={hidden} today={dateToday()} labelFor={labelFor}/>
     <CategoryBreakdown transactions={transactions} ownedIds={ids} month={month} hidden={hidden} fetchTotals={fetchTotals} dataVersion={dataVersion} onOpen={onOpenCategory}/>
     <section className="surface recent-section"><div className="panel-heading"><div><span className="eyebrow">ACTIVITY</span><h3>Recent transactions</h3></div><button className="link-button view-all" onClick={()=>onPage('transactions')}>See all <ArrowRight size={16}/></button></div><TransactionList items={transactions.filter(t=>(ids.has(t.account_id)||ids.has(t.to_account_id))&&t.occurred_on.startsWith(month)).slice(0,5)} accounts={allAccounts||accounts} userId={user.id} hidden={hidden} onEdit={onEdit} onDelete={onDelete} emptyAction={accounts.length?()=>onNew('transaction'):undefined}/></section>
   </div>;
@@ -704,15 +708,16 @@ function BudgetCycleCard({household,isDemo,onSetCycle}){
     {msg&&<p className="tiny-note" role="status">{msg}</p>}
   </section>;
 }
-function FamilyPage({household,user,members,me,isDemo,onCopy,onSignOut,onExitDemo,onToggleShare,gmail,onSetCycle}){
-  return <div className="page-stack"><div className="page-intro"><div><span className="eyebrow">FAMILY SPACE</span><h2>Transparent finances, privacy intact.</h2><p>Share the plan without having to share everything.</p></div></div><div className="family-cards">
+function FamilyPage({household,user,members,me,isDemo,onCopy,onSignOut,onExitDemo,onToggleShare,gmail,onSetCycle,accounts=[],bills=[],notify}){
+  const [tab,setTab]=useState('members');
+  return <FamilyTabs tab={tab} setTab={setTab} vault={<VaultTab householdId={household.id} isDemo={isDemo} notify={notify}/>} agenda={<AgendaTab householdId={household.id} isDemo={isDemo} accounts={accounts} bills={bills}/>} members={<div className="family-cards">
     <section className="surface family-box"><div className="family-card-icon"><Users size={23}/></div><h3>{household.name}</h3><div className="member-list">{members.map(m=><div className="member" key={m.id}><Avatar name={m.display_name}/><span><strong>{m.display_name}{m.id===user.id?' (you)':''}</strong><small>{m.share_totals?'Sharing totals with the budget':'Private totals not shared'}</small></span></div>)}</div>{members.length<2&&<><div className="invite-label">PARTNER INVITE CODE</div><div className="invite-code"><code>{isDemo?'DEMO — no invite':household.invite_code}</code><IconButton label="Copy invite code" disabled={isDemo} onClick={onCopy}><Copy size={18}/></IconButton></div><p className="tiny-note">Only share this code with your partner.</p></>}</section>
     <section className="surface family-box"><div className="family-card-icon"><Target size={23}/></div><h3>Family budget</h3><p className="muted">For the budget to count both of your spending, each of you shares <strong>totals per category</strong> from your private accounts. Individual transactions stay private.</p><label className="toggle-row"><input type="checkbox" checked={Boolean(me?.share_totals)} disabled={isDemo} onChange={e=>onToggleShare(e.target.checked)}/><span><strong>Share my private totals with the budget</strong><small>Your partner only sees totals, e.g. "Makan Rp1.2M".</small></span></label></section>
     <GmailCard isDemo={isDemo} gmail={gmail}/>
     <BudgetCycleCard household={household} isDemo={isDemo} onSetCycle={onSetCycle}/>
     <PinCard uid={user.id} isDemo={isDemo}/>
     <section className="surface family-box account-settings"><div className="family-card-icon family-settings"><Settings2 size={23}/></div><h3>Your account</h3><p className="muted">{isDemo?'demo@familyfinance.app':user.email}</p>{isDemo?<button className="btn btn-outline full" onClick={onExitDemo}><ArrowRight size={17}/> Back to sign in</button>:<button className="btn btn-outline full" onClick={onSignOut}><LogOut size={17}/> Sign out</button>}</section>
-  </div></div>;
+  </div>}/>;
 }
 
 function FinanceShell({user,household,accounts,transactions,budgets,inbox,members,me,fetchTotals,dataVersion,gmail,assets=[],onSaveAssets,onDeleteAsset,onMarkReviewed,goals=[],onSaveGoal,onDeleteGoal,onSetGoalSaved,holdings=[],prices=[],portfolioHistory=[],onSaveHolding,onDeleteHolding,onRefreshPrices,searchFund,onSaveAccount,onSaveTransaction,onDeleteAccount,onDeleteTransaction,onSaveBudget,onDeleteBudget,onRejectInbox,onToggleShare,onRefresh,onSignOut,onSetCycle,bills=[],isDemo=false,sync='online',busy=false}) {
@@ -762,7 +767,7 @@ function FinanceShell({user,household,accounts,transactions,budgets,inbox,member
         {page==='budget'&&<BudgetPage budgets={budgets} fetchTotals={fetchTotals} dataVersion={dataVersion} month={month} hidden={hidden} shareInfo={shareInfo} onEditBudget={b=>setModal({type:'budget',item:b})} onNewBudget={()=>setModal({type:'budget'})}/>}
         {page==='accounts'&&<AccountsPage pockets={pockets} accounts={filteredAccounts} transactions={transactions} userId={user.id} hidden={hidden} onEdit={a=>setModal({type:'account',item:a})} onDelete={deleteAccount} onNew={newItem} assets={assets} onUpdateAssets={()=>setModal({type:'assets'})} onEditAsset={a=>setModal({type:'assets',item:a})} goals={goals} budgets={budgets} onNewGoal={()=>setModal({type:'goal'})} onEditGoal={g=>setModal({type:'goal',item:g})} onDepositGoal={g=>setModal({type:'deposit',item:g})} onOpenInvest={()=>setPage('assets')}/>}
         {page==='assets'&&<AssetsPage pockets={pockets} assets={assets} onUpdateAssets={()=>setModal({type:'assets'})} onEditAsset={a=>setModal({type:'assets',item:a})} goals={goals} budgets={budgets} onNewGoal={()=>setModal({type:'goal'})} onEditGoal={g=>setModal({type:'goal',item:g})} onDepositGoal={g=>setModal({type:'deposit',item:g})} hidden={hidden} invest={<InvestPage holdings={holdings} prices={prices} history={portfolioHistory} hidden={hidden} isDemo={isDemo} onNew={()=>setModal({type:'holding'})} onEdit={h=>setModal({type:'holding',item:h})} onRefresh={onRefreshPrices}/>}/>}
-        {page==='family'&&<FamilyPage household={household} user={user} members={members} me={me} isDemo={isDemo} onCopy={copyCode} onSignOut={onSignOut} onExitDemo={()=>window.location.assign(window.location.pathname)} onToggleShare={toggleShare} gmail={gmail} onSetCycle={onSetCycle?async d=>{await onSetCycle(d);CYCLE=d;setMonth(periodNow())}:null}/>}
+        {page==='family'&&<FamilyPage household={household} user={user} members={members} me={me} isDemo={isDemo} onCopy={copyCode} onSignOut={onSignOut} onExitDemo={()=>window.location.assign(window.location.pathname)} onToggleShare={toggleShare} gmail={gmail} onSetCycle={onSetCycle?async d=>{await onSetCycle(d);CYCLE=d;setMonth(periodNow())}:null} accounts={accounts} bills={bills} notify={m=>notify?.(m)}/>}
         <footer className="app-footer">Family Finance · Tidier records, surer plans. <span>♡</span></footer>
       </main>
     </div>
